@@ -81,6 +81,45 @@ describe(`#REGEX_LOOPBACK`, () => {
   });
 });
 
+describe(`#REGEX_VALID_URL`, () => {
+  it(`accepts common URL shapes`, () => {
+    for (const url of [
+      `https://example.com`,
+      `https://sub-domain.my--site.co.uk:8080/a?b#c`,
+      `http://user:pass@example.com/p`,
+      `http://a@b@example.com`,
+      `http://user@example.com/a@b`,
+      `https://www.xn--80ak6aa92e.xn--p1ai/`,
+    ]) {
+      expect(CONSTANTS.REGEX_VALID_URL.test(url)).toBe(true);
+    }
+  });
+
+  it(`does not treat text after "/", "?" or "#" as userinfo`, () => {
+    // The real host here is the private IP, not example.com
+    expect(CONSTANTS.REGEX_VALID_URL.test(`http://127.0.0.1/@example.com`)).toBe(false);
+    expect(CONSTANTS.REGEX_VALID_URL.test(`http://10.0.0.1#@example.com`)).toBe(false);
+    expect(CONSTANTS.REGEX_VALID_URL.test(`http://192.168.0.1?@example.com`)).toBe(false);
+  });
+
+  it(`rejects pathological tokens in linear time (ReDoS)`, () => {
+    const n = 65536;
+    for (const token of [
+      `http://` + `a`.repeat(n) + `!`,
+      `http://` + `:`.repeat(n),
+      `http://a` + `:a`.repeat(n / 2),
+      `http://` + `a@`.repeat(n / 2) + `!`,
+      `http://` + `a-`.repeat(n / 2) + `!`,
+      `http://a.xn--` + `a-`.repeat(n / 2) + `!`,
+    ]) {
+      const start = performance.now();
+      expect(CONSTANTS.REGEX_VALID_URL.test(token)).toBe(false);
+      // Linear matching takes ~1ms here; the old regex took seconds
+      expect(performance.now() - start).toBeLessThan(200);
+    }
+  });
+});
+
 describe(`#getLinkPreview()`, () => {
   it(`should extract link info from just URL`, async () => {
     const fetchSpy = mockYoutubeFetchOnCI();

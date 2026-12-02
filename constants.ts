@@ -4,7 +4,11 @@ export const CONSTANTS = {
       // protocol identifier
       "(?:(?:https?|ftp)://)" +
       // user:pass authentication
-      "(?:\\S+(?::\\S*)?@)?" +
+      // Userinfo runs up to the last "@" before the first "/", "?" or "#" (as in
+      // the WHATWG URL parser). The (?=(...))\1 idiom makes the group atomic so
+      // the engine never backtracks through each "@"; the old
+      // \S+(?::\S*)?@ backtracked quadratically on long tokens.
+      "(?:(?=([^\\s/?#]+@))\\1)?" +
       // block internal-only hostnames and wildcard DNS rebinding services
       "(?![^/?#]+\\.(?:internal|local)(?::\\d{2,5})?(?:[/?#]|$))" +
       "(?![^/?#]+\\.(?:nip|sslip)\\.io(?::\\d{2,5})?(?:[/?#]|$))" +
@@ -24,9 +28,11 @@ export const CONSTANTS = {
       "(?:\\.(?:[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-4]))" +
       "|" +
       // host name
-      "(?:(?:[a-z\\u00a1-\\uffff0-9]-*)*[a-z\\u00a1-\\uffff0-9]+)" +
+      // labels are written as runs of chars separated by hyphens so there is
+      // exactly one way to match a label (no catastrophic backtracking)
+      "(?:[a-z\\u00a1-\\uffff0-9]+(?:-+[a-z\\u00a1-\\uffff0-9]+)*)" +
       // domain name
-      "(?:\\.(?:[a-z\\u00a1-\\uffff0-9]-*)*[a-z\\u00a1-\\uffff0-9]+)*" +
+      "(?:\\.[a-z\\u00a1-\\uffff0-9]+(?:-+[a-z\\u00a1-\\uffff0-9]+)*)*" +
       // TLD identifier (xn-- is the normalized form of an international TLD)
       "(?:\\.(?:[a-z\\u00a1-\\uffff]{2,}|xn--[a-z0-9-]*[a-z0-9]))" +
       // TLD may end with dot
