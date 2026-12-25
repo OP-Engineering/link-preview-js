@@ -297,6 +297,23 @@ describe(`#getLinkPreview()`, () => {
     ).rejects.toThrow(`link-preview-js did not receive a valid a url or text`);
   });
 
+  it(`should block internal and wildcard DNS hostnames written with a trailing dot`, async () => {
+    for (const link of [
+      `http://metadata.google.internal./computeMetadata/v1/`,
+      `http://metadata.google.internal.:80/computeMetadata/v1/`,
+      `http://printer.local./status`,
+      `http://169.254.169.254.nip.io./latest/meta-data/`,
+      `http://127.0.0.1.sslip.io./`,
+    ]) {
+      await expect(getLinkPreview(link)).rejects.toThrow(
+        `link-preview-js did not receive a valid a url or text`,
+      );
+      await expect(getLinkPreview(link, { resolveDNSHost: false })).rejects.toThrow(
+        `link-preview-js did not receive a valid a url or text`,
+      );
+    }
+  });
+
   it(`should block .local hostnames`, async () => {
     expect(getLinkPreview(`http://printer.local/status`)).rejects.toThrow(
       `link-preview-js did not receive a valid a url or text`,
@@ -508,6 +525,9 @@ describe(`#getLinkPreview()`, () => {
       "http://[::1]/",
       "http://localhost/",
       "http://service.internal/",
+      "http://service.internal./",
+      "http://198.18.0.1/",
+      "http://192.0.0.192/latest/",
     ];
 
     for (const target of blockedTargets) {
@@ -668,6 +688,13 @@ describe(`#getLinkPreview()`, () => {
       "::a9fe:a9fe",
       "::ffff:a9fe:a9fe",
       "64:ff9b::a9fe:a9fe",
+      "64:ff9b:1::a9fe:a9fe",
+      "2001:db8::1",
+      "100::1",
+      "fec0::1",
+      "ff02::1",
+      "198.18.0.1",
+      "192.0.0.170",
       "[::1]",
       "fe80::1%lo0",
       "http://127.0.0.1/",
@@ -707,6 +734,10 @@ describe(`#getLinkPreview()`, () => {
       // Blocked for redirect targets, but not matched by REGEX_VALID_URL
       "http://100.100.100.200/",
       "http://192.0.2.10/",
+      "http://198.18.0.1/",
+      "http://198.19.255.254/",
+      "http://192.0.0.170/",
+      "http://192.0.0.192/latest/",
     ];
 
     try {
@@ -846,6 +877,15 @@ describe(`#getLinkPreview() default DNS resolution`, () => {
       "64:ff9b::a9fe:a9fe",
       "fe80::1",
       "fd00::1",
+      "198.18.0.1",
+      "192.0.0.170",
+      "192.0.0.192",
+      "2001:db8::1",
+      "100::1",
+      "64:ff9b:1::a9fe:a9fe",
+      "fec0::1",
+      "ff02::1",
+      "2001::1",
     ];
 
     try {
@@ -862,6 +902,30 @@ describe(`#getLinkPreview() default DNS resolution`, () => {
       }
 
       expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it(`should allow public addresses, including ones embedded in NAT64 and 6to4`, async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) =>
+      htmlResponse(url, "Public")) as any);
+    const publicAddresses = [
+      "93.184.216.34",
+      "2606:2800:220:1:248:1893:25c8:1946",
+      "64:ff9b::5db8:d822",
+      "64:ff9b:1::5db8:d822",
+      "2002:5db8:d822::1",
+    ];
+
+    try {
+      for (const address of publicAddresses) {
+        const response: any = await getLinkPreview(`http://example.com/`, {
+          resolveDNSHost: async () => address,
+        });
+
+        expect(response.title).toEqual("Public");
+      }
     } finally {
       fetchSpy.mockRestore();
     }
