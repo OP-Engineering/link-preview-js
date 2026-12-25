@@ -9,9 +9,10 @@ export const CONSTANTS = {
       // the engine never backtracks through each "@"; the old
       // \S+(?::\S*)?@ backtracked quadratically on long tokens.
       "(?:(?=([^\\s/?#]+@))\\1)?" +
-      // block internal-only hostnames and wildcard DNS rebinding services
-      "(?![^/?#]+\\.(?:internal|local)(?::\\d{2,5})?(?:[/?#]|$))" +
-      "(?![^/?#]+\\.(?:nip|sslip)\\.io(?::\\d{2,5})?(?:[/?#]|$))" +
+      // block internal-only hostnames and wildcard DNS rebinding services, including
+      // their fully-qualified form with a trailing dot (metadata.google.internal.)
+      "(?![^/?#]+\\.(?:internal|local)\\.?(?::\\d{2,5})?(?:[/?#]|$))" +
+      "(?![^/?#]+\\.(?:nip|sslip)\\.io\\.?(?::\\d{2,5})?(?:[/?#]|$))" +
       "(?:" +
       // IP address exclusion
       // private & local networks

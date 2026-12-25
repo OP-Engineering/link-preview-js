@@ -1,4 +1,5 @@
 import dns from "node:dns/promises";
+import ipaddr from "ipaddr.js";
 import { Agent, fetch as undiciFetch, type Dispatcher } from "undici";
 import { CONSTANTS } from "./constants";
 import { parseResponse, type ILinkPreviewBaseOptions } from "./shared";
@@ -26,143 +27,76 @@ interface ResolvedAddress {
   family: 4 | 6;
 }
 
-function parseIPv4Address(address: string) {
-  const parts = address.split(".");
-
-  if (parts.length !== 4) {
-    return undefined;
+/**
+ * Parses a bare IP address (no brackets or zone id). IPv4 must be in strict four-part
+ * decimal form: ipaddr.js would otherwise accept legacy forms like "0x7f.1" or octal
+ * "010.0.0.1", which mean different addresses to different parsers.
+ */
+function parseIPAddress(address: string) {
+  if (ipaddr.IPv4.isValidFourPartDecimal(address)) {
+    return ipaddr.IPv4.parse(address);
   }
 
-  const octets = parts.map((part) => Number(part));
-
-  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
-    return undefined;
+  if (ipaddr.IPv6.isValid(address)) {
+    return ipaddr.IPv6.parse(address);
   }
 
-  return octets;
+  return undefined;
 }
 
-function parseIPv6Hextets(address: string) {
-  const addressWithoutZone = address.split("%")[0];
-  const ipv4Match = addressWithoutZone.match(/(.+:)(\d{1,3}(?:\.\d{1,3}){3})$/);
-  let normalizedAddress = addressWithoutZone;
+/**
+ * IPv4 address carried inside an IPv6 one by a transition mechanism that may route the
+ * request to it: IPv4-compatible (::/96), IPv4-mapped (::ffff:0:0/96), NAT64 with the
+ * well-known (64:ff9b::/96) or local-use (64:ff9b:1::/48, RFC 8215) prefix, and 6to4.
+ * Local-use NAT64 translators carve /96 prefixes out of the /48, which put the IPv4
+ * address in the last 32 bits like the well-known prefix.
+ */
+function getEmbeddedIPv4Address(address: ipaddr.IPv6) {
+  const parts = address.parts;
+  const firstSixAreZero = parts.slice(0, 6).every((part) => part === 0);
+  const range = address.range();
 
-  if (ipv4Match) {
-    const octets = parseIPv4Address(ipv4Match[2]);
-
-    if (!octets) {
-      return undefined;
-    }
-
-    normalizedAddress =
-      ipv4Match[1] +
-      [
-        ((octets[0] << 8) | octets[1]).toString(16),
-        ((octets[2] << 8) | octets[3]).toString(16),
-      ].join(":");
+  if (firstSixAreZero || range === "ipv4Mapped" || range === "rfc6052") {
+    return ipaddr.IPv4.parse(ipv4FromHextets(parts[6], parts[7]));
   }
 
-  const compressedParts = normalizedAddress.toLowerCase().split("::");
-
-  if (compressedParts.length > 2) {
-    return undefined;
+  if (range === "6to4") {
+    return ipaddr.IPv4.parse(ipv4FromHextets(parts[1], parts[2]));
   }
 
-  const left = compressedParts[0] ? compressedParts[0].split(":") : [];
-  const right = compressedParts[1] ? compressedParts[1].split(":") : [];
-  const missing = 8 - left.length - right.length;
-
-  if (missing < 0 || (compressedParts.length === 1 && missing !== 0)) {
-    return undefined;
-  }
-
-  const hextets = [...left, ...Array(missing).fill("0"), ...right].map((part) => {
-    if (!/^[\da-f]{1,4}$/i.test(part)) {
-      return undefined;
-    }
-
-    return Number.parseInt(part, 16);
-  });
-
-  if (hextets.some((part) => part === undefined)) {
-    return undefined;
-  }
-
-  return hextets as number[];
+  return undefined;
 }
 
 function ipv4FromHextets(high: number, low: number) {
   return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
-function getEmbeddedIPv4Address(address: string) {
-  const hextets = parseIPv6Hextets(address);
-
-  if (!hextets) {
-    return undefined;
-  }
-
-  const firstFiveAreZero = hextets.slice(0, 5).every((part) => part === 0);
-  const firstSixAreZero = firstFiveAreZero && hextets[5] === 0;
-  const isIPv4Mapped = firstFiveAreZero && hextets[5] === 0xffff;
-  const isNat64WellKnownPrefix =
-    hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets.slice(2, 6).every((part) => part === 0);
-
-  if (firstSixAreZero || isIPv4Mapped || isNat64WellKnownPrefix) {
-    return ipv4FromHextets(hextets[6], hextets[7]);
-  }
-
-  if (hextets[0] === 0x2002) {
-    return ipv4FromHextets(hextets[1], hextets[2]);
-  }
-
-  return undefined;
-}
-
-function isIPv4AddressBlocked(address: string) {
-  const octets = parseIPv4Address(address);
-
-  if (!octets) {
-    return false;
-  }
-
-  const [first, second, third] = octets;
-
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    (first === 192 && second === 0 && third === 2) ||
-    (first === 198 && second === 51 && third === 100) ||
-    (first === 203 && second === 0 && third === 113) ||
-    first >= 224
-  );
-}
-
-function isIPv6AddressBlocked(address: string) {
-  const hextets = parseIPv6Hextets(address);
-
-  if (!hextets) {
-    return false;
-  }
-
-  const embeddedIPv4Address = getEmbeddedIPv4Address(address);
-
-  return (
-    hextets.every((part) => part === 0) ||
-    (hextets.slice(0, 7).every((part) => part === 0) && hextets[7] === 1) ||
-    (hextets[0] & 0xfe00) === 0xfc00 ||
-    (hextets[0] & 0xffc0) === 0xfe80 ||
-    Boolean(embeddedIPv4Address && isIPv4AddressBlocked(embeddedIPv4Address))
-  );
-}
-
+/**
+ * Anything that isn't plain global unicast is blocked: loopback, private, link-local,
+ * CGNAT, unique-local, multicast, documentation, benchmarking, discard-only and the other
+ * IANA special-purpose ranges ipaddr.js knows about. IPv6 addresses that embed an IPv4
+ * address are judged by the embedded address instead.
+ */
 function isAddressBlocked(address: string) {
-  return isIPv4AddressBlocked(address) || isIPv6AddressBlocked(address);
+  const parsedAddress = parseIPAddress(address);
+
+  if (!parsedAddress) {
+    return false;
+  }
+
+  if (parsedAddress.kind() === "ipv6") {
+    const embeddedIPv4Address = getEmbeddedIPv4Address(parsedAddress as ipaddr.IPv6);
+
+    if (embeddedIPv4Address) {
+      return embeddedIPv4Address.range() !== "unicast";
+    }
+  }
+
+  return parsedAddress.range() !== "unicast";
+}
+
+function getAddressFamily(address: string) {
+  return ipaddr.IPv4.isValidFourPartDecimal(address) ? 4 : 6;
 }
 
 function stripIPv6Brackets(address: string) {
@@ -176,11 +110,13 @@ function stripIPv6Brackets(address: string) {
 function normalizeIPAddress(address: string) {
   const normalizedAddress = stripIPv6Brackets(address.trim()).split("%")[0];
 
-  if (parseIPv4Address(normalizedAddress)) {
+  const parsedAddress = parseIPAddress(normalizedAddress);
+
+  if (parsedAddress?.kind() === "ipv4") {
     return normalizedAddress;
   }
 
-  if (parseIPv6Hextets(normalizedAddress)) {
+  if (parsedAddress?.kind() === "ipv6") {
     return normalizedAddress.toLowerCase();
   }
 
@@ -214,7 +150,7 @@ function throwOnLoopback(addressOrUrl: string) {
 }
 
 function formatHostnameForUrl(address: string) {
-  return parseIPv6Hextets(address) ? `[${address}]` : address;
+  return parseIPAddress(address)?.kind() === "ipv6" ? `[${address}]` : address;
 }
 
 function normalizeHostnameForComparison(hostname: string) {
@@ -317,7 +253,7 @@ function prepareFetch(url: string, resolution?: HostResolution): PreparedFetch {
     return { url: parsedUrl.href };
   }
 
-  const family = parseIPv4Address(resolvedAddress) ? 4 : 6;
+  const family = getAddressFamily(resolvedAddress);
 
   return { url, dispatcher: createPinnedDispatcher(url, [{ address: resolvedAddress, family }]) };
 }
@@ -400,7 +336,7 @@ async function lookupAndValidateHost(url: string): Promise<ResolvedAddress[]> {
   const hostname = stripIPv6Brackets(new URL(url).hostname);
   const literalAddress = normalizeIPAddress(hostname);
   const results = literalAddress
-    ? [{ address: literalAddress, family: parseIPv4Address(literalAddress) ? 4 : 6 }]
+    ? [{ address: literalAddress, family: getAddressFamily(literalAddress) }]
     : await dns.lookup(hostname, { all: true });
 
   if (results.length === 0) {

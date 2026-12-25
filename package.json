@@ -50,6 +50,7 @@
   },
   "dependencies": {
     "cheerio": "1.0.0-rc.11",
+    "ipaddr.js": "^2.5.0",
     "undici": "^8.6.0"
   },
   "devDependencies": {
