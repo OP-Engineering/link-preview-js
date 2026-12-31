@@ -258,6 +258,28 @@ function prepareFetch(url: string, resolution?: HostResolution): PreparedFetch {
   return { url, dispatcher: createPinnedDispatcher(url, [{ address: resolvedAddress, family }]) };
 }
 
+// Headers fetch removes when a redirect leaves the origin (scheme, host and port), so
+// credentials meant for one site, or sent over HTTPS, aren't handed to another.
+const CROSS_ORIGIN_STRIPPED_HEADERS = new Set([
+  `authorization`,
+  `proxy-authorization`,
+  `cookie`,
+  `host`,
+]);
+
+/**
+ * Copy of the caller's headers without credentials, for redirect hops on a different
+ * origin than the URL that redirected. Once stripped they stay stripped for the rest
+ * of the chain, even if it comes back to the original origin, as with fetch.
+ */
+function stripCredentialHeaders(headers: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => !CROSS_ORIGIN_STRIPPED_HEADERS.has(name.toLowerCase()),
+    ),
+  );
+}
+
 /**
  * Node's global `fetch` is powered by its own internal, vendored copy of undici. A
  * `Dispatcher` built from the separately installed `undici` package is a different
@@ -419,10 +441,10 @@ export async function getLinkPreview(text: string, options?: ILinkPreviewOptions
   // public page redirect the request to a loopback/private address. Every hop is
   // instead fetched with `manual` and validated here before being requested.
   const fetchOptions: RequestInit = {
-    headers: options?.headers ?? {},
     redirect: redirectMode === `error` ? `error` : `manual`,
     signal: controller.signal,
   };
+  let requestHeaders = options?.headers ?? {};
 
   const dispatchers: Dispatcher[] = [];
 
@@ -438,7 +460,11 @@ export async function getLinkPreview(text: string, options?: ILinkPreviewOptions
       dispatchers.push(prepared.dispatcher);
     }
 
-    return fetchWithDispatcher(prepared.url, fetchOptions, prepared.dispatcher).catch((e) => {
+    return fetchWithDispatcher(
+      prepared.url,
+      { ...fetchOptions, headers: requestHeaders },
+      prepared.dispatcher,
+    ).catch((e) => {
       if (e.name === `AbortError`) {
         throw new Error(`Request timeout`);
       }
@@ -478,6 +504,10 @@ export async function getLinkPreview(text: string, options?: ILinkPreviewOptions
       }
 
       throwOnDisallowedUrl(forwardedUrl);
+
+      if (new URL(forwardedUrl).origin !== new URL(currentUrl).origin) {
+        requestHeaders = stripCredentialHeaders(requestHeaders);
+      }
 
       currentUrl = forwardedUrl;
       response = await fetchHop(forwardedUrl, await resolveAndValidateHost(forwardedUrl, options));

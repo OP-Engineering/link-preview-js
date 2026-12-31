@@ -614,6 +614,99 @@ describe(`#getLinkPreview()`, () => {
     }
   });
 
+  it(`should strip credential headers when a redirect leaves the origin`, async () => {
+    const chains: Record<string, Record<string, string>> = {
+      "cross-host": {
+        "https://example.com/": "https://attacker.example.net/",
+      },
+      "https-to-http": {
+        "https://example.com/": "http://example.com/",
+      },
+      "cross-port": {
+        "https://example.com/": "https://example.com:8443/",
+      },
+      "back-to-origin": {
+        "https://example.com/": "https://attacker.example.net/",
+        "https://attacker.example.net/": "https://example.com/final",
+      },
+    };
+
+    for (const [name, redirects] of Object.entries(chains)) {
+      for (const followRedirects of [`follow`, `manual`] as const) {
+        const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
+          if (redirects[url]) {
+            return new Response(null, { status: 302, headers: { location: redirects[url] } });
+          }
+
+          return htmlResponse(url, "Final");
+        }) as any);
+
+        try {
+          const response: any = await getLinkPreview(`https://example.com/`, {
+            followRedirects,
+            handleRedirects: () => true,
+            resolveDNSHost: async (url) => url,
+            headers: {
+              Authorization: "Bearer test",
+              cookie: "sid=test",
+              "Proxy-Authorization": "Basic test",
+              Host: "example.com",
+              "user-agent": "test-agent",
+            },
+          });
+
+          expect(response.title).toEqual("Final");
+
+          const sentHeaders = fetchSpy.mock.calls.map(
+            (call) => (call[1]?.headers ?? {}) as Record<string, string>,
+          );
+
+          expect(sentHeaders.length).toBeGreaterThan(1);
+          expect(sentHeaders[0]).toEqual({
+            Authorization: "Bearer test",
+            cookie: "sid=test",
+            "Proxy-Authorization": "Basic test",
+            Host: "example.com",
+            "user-agent": "test-agent",
+          });
+
+          for (const hopHeaders of sentHeaders.slice(1)) {
+            expect({ name, followRedirects, hopHeaders }).toEqual({
+              name,
+              followRedirects,
+              hopHeaders: { "user-agent": "test-agent" },
+            });
+          }
+        } finally {
+          fetchSpy.mockRestore();
+        }
+      }
+    }
+  });
+
+  it(`should keep request headers on same-origin redirects`, async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
+      if (url === "https://example.com/") {
+        return new Response(null, { status: 301, headers: { location: "/next" } });
+      }
+
+      return htmlResponse(url, "Final");
+    }) as any);
+    const headers = { authorization: "Bearer test", cookie: "sid=test" };
+
+    try {
+      await getLinkPreview(`https://example.com/`, {
+        followRedirects: `follow`,
+        resolveDNSHost: async (url) => url,
+        headers,
+      });
+
+      expect(fetchSpy.mock.calls.map((call) => call[1]?.headers)).toEqual([headers, headers]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it(`should ask handleRedirects about every hop of a manual redirect chain`, async () => {
     const redirects: Record<string, string> = {
       "http://example.com/": "http://www.example.com/",
