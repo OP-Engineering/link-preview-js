@@ -186,7 +186,7 @@ await getLinkPreview(`http://google.com/`, {
 });
 ```
 
-`handleRedirects` is called for every hop of a redirect chain (`baseURL` is the URL that redirected, `forwardedURL` where it points to), up to 20 redirects. Whether redirects are followed with `'follow'` or `'manual'`, every hop goes through the same SSRF checks as the original URL (including `resolveDNSHost`) before it's requested.
+`handleRedirects` is called for every hop of a redirect chain (`baseURL` is the URL that redirected, `forwardedURL` where it points to), up to 20 redirects. Whether redirects are followed with `'follow'` or `'manual'`, every hop goes through the same SSRF checks as the original URL (including `resolveDNSHost`) before it's requested. As with `fetch`, once a redirect leaves the original origin (a different scheme, host or port, so `https` to `http` counts), the `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers from `headers` are dropped for that hop and the rest of the chain.
 
 ## onResponse
 
