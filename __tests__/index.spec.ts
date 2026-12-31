@@ -278,19 +278,19 @@ describe(`#getLinkPreview()`, () => {
   // });
 
   it(`no link in text should fail gracefully`, async () => {
-    expect(getLinkPreview(`no link`)).rejects.toThrow(
+    await expect(getLinkPreview(`no link`)).rejects.toThrow(
       `link-preview-js did not receive a valid a url or text`,
     );
   });
 
   it(`should handle malformed urls gracefully`, async () => {
-    expect(
+    await expect(
       getLinkPreview(`this is a malformed link: ahttps://www.youtube.com/watch?v=wuClZjOdT30`),
     ).rejects.toThrow(`link-preview-js did not receive a valid a url or text`);
   });
 
   it(`should block .internal hostnames`, async () => {
-    expect(
+    await expect(
       getLinkPreview(
         `http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token`,
       ),
@@ -315,25 +315,25 @@ describe(`#getLinkPreview()`, () => {
   });
 
   it(`should block .local hostnames`, async () => {
-    expect(getLinkPreview(`http://printer.local/status`)).rejects.toThrow(
+    await expect(getLinkPreview(`http://printer.local/status`)).rejects.toThrow(
       `link-preview-js did not receive a valid a url or text`,
     );
   });
 
   it(`should block nip.io wildcard hostnames`, async () => {
-    expect(
+    await expect(
       getLinkPreview(`http://169.254.169.254.nip.io/latest/meta-data/iam/security-credentials/`),
     ).rejects.toThrow(`link-preview-js did not receive a valid a url or text`);
   });
 
   it(`should block sslip.io wildcard hostnames`, async () => {
-    expect(getLinkPreview(`http://127.0.0.1.sslip.io/`)).rejects.toThrow(
+    await expect(getLinkPreview(`http://127.0.0.1.sslip.io/`)).rejects.toThrow(
       `link-preview-js did not receive a valid a url or text`,
     );
   });
 
   it(`should handle empty strings gracefully`, async () => {
-    expect(getLinkPreview(``)).rejects.toThrow(
+    await expect(getLinkPreview(``)).rejects.toThrow(
       `link-preview-js did not receive a valid url or text`,
     );
   });
@@ -380,9 +380,12 @@ describe(`#getLinkPreview()`, () => {
     const fetchSpy = mockHangingFetch();
 
     try {
-      expect(getLinkPreview(`https://example.com/infinite-loading`)).rejects.toThrow(
-        "Request timeout",
-      );
+      // resolveDNSHost: false keeps the request on the global fetch mocked above; the
+      // built-in resolution would pin it to a dispatcher and send it through undici.
+      await expect(
+        getLinkPreview(`https://example.com/infinite-loading`, { resolveDNSHost: false }),
+      ).rejects.toThrow("Request timeout");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -392,11 +395,13 @@ describe(`#getLinkPreview()`, () => {
     const fetchSpy = mockHangingFetch();
 
     try {
-      expect(
+      await expect(
         getLinkPreview(`https://example.com/infinite-loading`, {
           timeout: 1000,
+          resolveDNSHost: false,
         }),
       ).rejects.toThrow("Request timeout");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -796,7 +801,7 @@ describe(`#getLinkPreview()`, () => {
 
     try {
       for (const address of blockedAddresses) {
-        expect(
+        await expect(
           getLinkPreview(`http://example.com/`, {
             resolveDNSHost: async () => address,
           }),
